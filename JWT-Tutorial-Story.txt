@@ -1,0 +1,138 @@
+JWT Beginner Story Tutorial (Spring Boot + MySQL)
+
+1. Goal
+- Build a simple Spring Boot backend with MySQL, User table, CRUD endpoints.
+- Main focus: JWT authentication and token validation.
+- Avoid complicated business logic.
+
+2. Concept: JWT is like a ticket
+- JWT = JSON Web Token.
+- Structure: <header>.<payload>.<signature>.
+- Header: alg, typ (e.g. HS256, JWT).
+- Payload: claims (sub, exp, iat, roles).
+- Signature: HMAC-SHA256(header.payload, secret).
+
+Story mode:
+- User logs in (username/password) -> server validates -> server issues JWT (a ticket).
+- Client stores token (memory/localStorage/cookie) -> client sends as Authorization header for protected API.
+- Server verifies token signature and expiration.
+- If valid, server returns data; if invalid/expired, server returns 401.
+
+3. Why JWT vs session
+- Session: server memory store 1 session per user, can be heavy and not stateless.
+- JWT: token contains auth data, stateless verification, good for scaling microservices.
+- Example: Instagram login returns token, each API call includes token.
+
+4. Project files and annotations (from existing code)
+- application.properties: datasource, jwt.secret, jwt.expiration.
+- JwtUtil: @Component, @Value tokens, methods for generate/extract/validate.
+- SecurityConfig: @Configuration, @EnableMethodSecurity, SecurityFilterChain, DaoAuthenticationProvider, AuthenticationManager, PasswordEncoder (BCrypt).
+- JwtRequestFilter: extends OncePerRequestFilter, reads Authorization "Bearer <token>", validates, sets SecurityContext.
+- AuthController: @RestController @RequestMapping("/api/auth"), @PostMapping("/login") returns AuthResponse(token).
+- UserController: @RestController @RequestMapping("/api/users"), public signup endpoint, protected CRUD endpoints.
+- Entity User: @Entity @Table, @Id, @GeneratedValue, fields username/password/email.
+- UserRepository: extends JpaRepository<User, Long>, findByUsername.
+- CustomUserDetailsService: implements UserDetailsService, loadUserByUsername returns org.springframework.security.core.userdetails.User.
+- GlobalExceptionHandler: @RestControllerAdvice for UsernameNotFound, BadCredentials, Exception.
+
+5. JWT implementation step-by-step
+A. Security configuration
+- @Configuration
+- @EnableMethodSecurity (optional for @PreAuthorize)
+- PasswordEncoder bean -> BCryptPasswordEncoder.
+- DaoAuthenticationProvider bean -> customUserDetailsService + passwordEncoder.
+- AuthenticationManager bean -> ProviderManager(authenticationProvider).
+- SecurityFilterChain
+  - http.csrf().disable()
+  - antMatchers("/api/auth/**", "/api/users/public/**").permitAll()
+  - anyRequest().authenticated()
+  - sessionManagement().sessionCreationPolicy(SessionCreationPolicy.STATELESS)
+  - addFilterBefore(jwtRequestFilter, UsernamePasswordAuthenticationFilter.class)
+
+B. Authentication flow
+- client POST /api/auth/login {username,password}
+- AuthController calls authenticationManager.authenticate(new UsernamePasswordAuthenticationToken(username,password))
+- If success, calls jwtUtil.generateToken(username) and returns token.
+- If fail, throws BadCredentialsException -> 401.
+
+C. Token generation (JwtUtil)
+- getSignInKey() decodes jwt.secret (base64) and returns SecretKey.
+- createToken with claims, subject, issuedAt, expiration.
+- compact() -> final String token.
+
+D. Token validation (JwtRequestFilter + JwtUtil)
+- parse Authorization header.
+- remove "Bearer " prefix.
+- extractUsername(token).
+- if username exists and SecurityContext has no auth:
+  - load UserDetails via userDetailsService.
+  - if jwtUtil.validateToken(token, userDetails.getUsername()) true:
+    - UsernamePasswordAuthenticationToken authenticatedToken = new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
+    - SecurityContextHolder.getContext().setAuthentication(authenticatedToken)
+- filterChain.doFilter(request,response)
+
+E. Reject unauthorized
+- if no token or invalid -> security chain gives 401.
+
+6. Token expiry and refresh concept
+- expiration property set in application.properties (e.g. 3600000 ms = 1 hour).
+- JwtUtil checks isTokenExpired(token) for expiration.
+- Refresh token concept:
+  - issue short-lived access token + long-lived refresh token
+  - store refresh token server-side (DB or Redis) and validate.
+  - endpoint /api/auth/refresh to issue new access token.
+  - on logout /api/auth/logout invalidate refresh token.
+
+7. CRUD simplified: User endpoints
+- POST /api/users/public/signup: create user (password encrypted with BCryptPasswordEncoder).
+- GET /api/users: require JWT.
+- GET /api/users/{id}: require JWT.
+- PUT /api/users/{id}: require JWT.
+- DELETE /api/users/{id}: require JWT.
+
+8. Sample API calls
+- Signup:
+  POST http://localhost:8080/api/users/public/signup
+  Body: {"username":"john","password":"pass123","email":"john@example.com"}
+- Login:
+  POST http://localhost:8080/api/auth/login
+  Body: {"username":"john","password":"pass123"}
+  Response: {"token":"<JWT>"}
+- Access protected:
+  GET http://localhost:8080/api/users
+  Header: Authorization: Bearer <JWT>
+
+9. Example JWT breakdown
+Token: aaaa.bbbb.cccc
+Header decodes to: {"alg":"HS256","typ":"JWT"}
+Payload decodes to: {"sub":"john","iat":1688098000,"exp":1688101600}
+Signature: signed with secret.
+
+10. SQL set up
+- CREATE DATABASE jwt_demo;
+- set username/password in application.properties.
+
+11. Running application
+- mvn clean package
+- mvn spring-boot:run
+
+12. Interview points
+- JWT does not need server-side session store.
+- Server only keeps secret key and checks signatures.
+- On each request, token is inspected in filter.
+- `@PreAuthorize` can be used when roles exist.
+- The claims might include roles, `sub`, `exp`, `iat`.
+
+13. File location and naming
+- `JWT-Tutorial-Story.txt` in project root created with full details above.
+
+14. Very simple, step-by-step teaching style (summary)
+- Step 1: create user receives login request. Add @PostMapping login method.
+- Step 2: use AuthenticationManager to authenticate with username/password.
+- Step 3: use JwtUtil to create token and return to client.
+- Step 4: configure SecurityConfig to skip login endpoint and protect others.
+- Step 5: add JwtRequestFilter to inspect each request header, validate JWT, set user context.
+- Step 6: add GlobalExceptionHandler to give friendly 401/404/500.
+- Step 7: show client use token in Authorization header and call protected data.
+
+END
